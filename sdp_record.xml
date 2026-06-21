@@ -1,0 +1,208 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+
+<!--
+    SDP (Service Discovery Protocol) record for a composite Bluetooth HID device.
+    This is what BlueZ advertises to connecting devices when they ask "what are you?".
+    The connecting device reads this record to understand our report format before
+    accepting any input data.
+
+    Attribute IDs come from the Bluetooth SDP specification:
+    https://www.bluetooth.com/specifications/assigned-numbers/service-discovery
+-->
+
+<record>
+
+    <!-- 0x0001: Service Class ID List
+         Tells the connecting device this is a HID service.
+         UUID 0x1124 is the official Bluetooth HID UUID. -->
+    <attribute id="0x0001">
+        <sequence>
+            <uuid value="0x1124" />
+        </sequence>
+    </attribute>
+
+    <!-- 0x0004: Protocol Descriptor List
+         Describes the protocol stack used on the control channel (PSM 17 = 0x0011).
+         L2CAP is the Bluetooth transport layer (like TCP for Bluetooth).
+         HIDP is the HID protocol that runs on top of it. -->
+    <attribute id="0x0004">
+        <sequence>
+            <sequence>
+                <uuid value="0x0100" /> <!-- L2CAP -->
+                <uint16 value="0x0011" /> <!-- PSM 17 - control channel -->
+            </sequence>
+            <sequence>
+                <uuid value="0x0011" /> <!-- HIDP -->
+            </sequence>
+        </sequence>
+    </attribute>
+
+    <!-- 0x0005: Browse Group List
+         Makes this service visible when the connecting device browses available services.
+         0x1002 is the public browse group UUID. -->
+    <attribute id="0x0005">
+        <sequence>
+            <uuid value="0x1002" />
+        </sequence>
+    </attribute>
+
+    <!-- 0x0006: Language Base Attribute ID List
+         0x656e = "en" (English) in ISO 639
+         0x006a = UTF-8 encoding
+         0x0100 = base offset for language-dependent attributes -->
+    <attribute id="0x0006">
+        <sequence>
+            <uint16 value="0x656e" />
+            <uint16 value="0x006a" />
+            <uint16 value="0x0100" />
+        </sequence>
+    </attribute>
+
+    <!-- 0x0009: Bluetooth Profile Descriptor List
+         States we implement the HID profile at version 1.0 (0x0100). -->
+    <attribute id="0x0009">
+        <sequence>
+            <sequence>
+                <uuid value="0x1124" />
+                <uint16 value="0x0100" />
+            </sequence>
+        </sequence>
+    </attribute>
+
+    <!-- 0x000d: Additional Protocol Descriptor List
+         Same as 0x0004 but for the interrupt channel (PSM 19 = 0x0013).
+         This is the channel where actual HID input reports are sent. -->
+    <attribute id="0x000d">
+        <sequence>
+            <sequence>
+                <sequence>
+                    <uuid value="0x0100" /> <!-- L2CAP -->
+                    <uint16 value="0x0013" /> <!-- PSM 19 - interrupt channel -->
+                </sequence>
+                <sequence>
+                    <uuid value="0x0011" /> <!-- HIDP -->
+                </sequence>
+            </sequence>
+        </sequence>
+    </attribute>
+
+    <!-- 0x0100: Service Name (language base 0x0100 + 0 = 0x0100) -->
+    <attribute id="0x0100">
+        <text value="BLUEmouse" />
+    </attribute>
+
+    <!-- 0x0101: Service Description -->
+    <attribute id="0x0101">
+        <text value="USB keyboard and mouse over Bluetooth" />
+    </attribute>
+
+    <!-- 0x0102: Provider Name -->
+    <attribute id="0x0102">
+        <text value="BLUEmouse" />
+    </attribute>
+
+    <!-- 0x0200: HID Parser Version
+         0x0111 = HID spec version 1.11 -->
+    <attribute id="0x0200">
+        <uint16 value="0x0100" />
+    </attribute>
+
+    <!-- 0x0201: HID Device Subclass
+         0xC0 = keyboard (0x40) + pointing device (0x80) combined.
+         This tells the connecting device we are a composite keyboard+mouse. -->
+    <attribute id="0x0201">
+        <uint16 value="0x0111" />
+    </attribute>
+
+    <!-- 0x0202: HID Country Code
+         0x00 = not localized. We handle layout at the application level. -->
+    <attribute id="0x0202">
+        <uint8 value="0xC0" />
+    </attribute>
+
+    <!-- 0x0203: HID Virtual Cable
+         false = we are not a virtual cable device. -->
+    <attribute id="0x0203">
+        <uint8 value="0x00" />
+    </attribute>
+
+    <!-- 0x0204: HID Reconnect Initiate
+         false = the host initiates reconnection, not us. -->
+    <attribute id="0x0204">
+        <boolean value="false" />
+    </attribute>
+
+    <!-- 0x0205: HID SDP Disable
+         false = keep SDP active while connected. -->
+    <attribute id="0x0205">
+        <boolean value="false" />
+    </attribute>
+
+    <!-- 0x0206: HID Descriptor List
+         This is the most important field — the actual HID report descriptor.
+         0x22 = descriptor type "Report" (as defined by HID spec).
+         The hex value is the binary descriptor that defines exactly what
+         bytes we will send and how the connecting device should interpret them.
+
+         The descriptor defines two reports:
+           Report ID 1 — keyboard: 8 bytes (modifier, reserved, 6 keys)
+           Report ID 2 — mouse:    4 bytes (buttons, x, y, scroll)
+
+         See hid_descriptor.md for a full line-by-line breakdown. -->
+    <attribute id="0x0206">
+        <sequence>
+            <sequence>
+                <uint8 value="0x22" />
+                <text encoding="hex" value="05010906a101850175019508050719e029e715002501810295017508810395057501050819012905910295017503910395067508150026ff000507190029ff8100c005010902a10185020901a1000509190129031500250175019503810275059501810105010930093109381581257f750895038106c0c0"/>
+            </sequence>
+        </sequence>
+    </attribute>
+
+    <!-- 0x0207: HID Language ID Base List
+         0x0409 = English (US) language ID
+         0x0100 = base offset -->
+    <attribute id="0x0207">
+        <sequence>
+            <sequence>
+                <uint16 value="0x0409" />
+                <uint16 value="0x0100" />
+            </sequence>
+        </sequence>
+    </attribute>
+
+    <!-- 0x020b: HID Profile Version - 1.0 -->
+    <attribute id="0x020b">
+        <uint16 value="0x0100" />
+    </attribute>
+
+    <!-- 0x020c: HID Supervision Timeout
+         0x0c80 = 3200 (in units of 0.625ms = 2 seconds).
+         How long before the connection is considered lost. -->
+    <attribute id="0x020c">
+        <uint16 value="0x0c80" />
+    </attribute>
+
+    <!-- 0x020d: HID Normally Connectable
+         true = we are always listening for connections. -->
+    <attribute id="0x020d">
+        <boolean value="true" />
+    </attribute>
+
+    <!-- 0x020e: HID Boot Device
+         false = we do not support the simplified boot protocol.
+         We only support the full report protocol defined above. -->
+    <attribute id="0x020e">
+        <boolean value="false" />
+    </attribute>
+
+    <!-- 0x020f: HID SSR Host Max Latency - sniff subrate parameter -->
+    <attribute id="0x020f">
+        <uint16 value="0x0640" />
+    </attribute>
+
+    <!-- 0x0210: HID SSR Host Min Timeout - sniff subrate parameter -->
+    <attribute id="0x0210">
+        <uint16 value="0x0320" />
+    </attribute>
+
+</record>
