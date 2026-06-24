@@ -1,0 +1,17 @@
+# BLUEmouse / InputOverBluetooth — dependencies
+# Plain list for now, install.sh comes later once the project is feature-complete.
+
+# system packages (Arch)
+bluez
+bluez-utils      # provides bluetoothctl + btmgmt (hciconfig/hcitool deprecated, not used)
+python
+
+# python packages
+python-evdev
+dbus-next        # required once bt.py D-Bus profile registration is implemented
+
+# permissions
+# - reading /dev/input/eventX requires root (or input group + udev rule, not set up yet)
+# - btmgmt class requires root
+# - opening L2CAP sockets requires root
+# run scripts with: sudo python read.py
