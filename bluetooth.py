@@ -252,10 +252,10 @@ async def initialize_profiles():
         await profile_manager.call_register_profile(PROFILE_PATH, HID_UUID, options)
 
     try:
-        await agent_manager.call_register_agent(AGENT_PATH, "NoInputNoOutput")
+        await agent_manager.call_register_agent(AGENT_PATH, "DisplayYesNo")
     except DBusError:
         await agent_manager.call_unregister_agent(AGENT_PATH)
-        await agent_manager.call_register_agent(AGENT_PATH, "NoInputNoOutput")
+        await agent_manager.call_register_agent(AGENT_PATH, "DisplayYesNo")
         
     await agent_manager.call_request_default_agent(AGENT_PATH)
     print("[+] Profiles exposed successfully.")
