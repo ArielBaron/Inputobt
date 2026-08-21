@@ -1,200 +1,137 @@
-# BLUEmouse
+# InputOBT
 
-A Linux daemon that reads raw keyboard and mouse input from `/dev/input` and
-transmits it over Bluetooth HID to a target device (Android, Windows, iPhone).
+Turn a Linux machine into a Bluetooth HID relay. InputOBT reads raw input events from a physical USB keyboard and/or mouse plugged into the host, translates them into standard USB HID reports, and broadcasts them over a Bluetooth L2CAP link so any HID-capable device (phone, tablet, smart TV, etc.) can pair with the host and receive that keyboard/mouse input as if it were a native Bluetooth peripheral.
 
----
-
-## What this is
-
-Most input sharing tools work at the display server level (X11/Wayland).
-This works entirely below that — at the kernel input layer and Bluetooth
-protocol layer. This means it works regardless of compositor, window manager,
-or whether a display server is running at all.
-
----
+In short: plug a USB keyboard/mouse into your Linux box, pair your phone to it over Bluetooth, and your phone sees a keyboard + mouse.
 
 ## How it works
-### 0. Handle bluethooth base settings
-Arch is the easiest case then. Just one file to edit:
+
+`main.py` orchestrates the whole pipeline in stages:
+
+```
+main.py
+  │
+  ├─ 1. bluetooth.py — basic BT setup
+  │     (power on adapter, bind L2CAP listeners, register HID profile
+  │      + pairing agent, wait until a device connects)
+  │
+  ▼
+  2. scan.py — discovers USB keyboard/mouse devices
+  │
+  ▼
+  3. read.py — input engine
+        │  (uses the devices found by scan.py)
+        │
+        └─ for each raw evdev event:
+              translate.py   — evdev codes → USB HID report bytes
+                    │
+                    ▼
+              bluetooth.send()  — imported from bluetooth.py, pushes
+                                   the report down the BT interrupt
+                                   channel (L2CAP PSM 0x13)
+                    │
+                    ▼
+              Paired phone / tablet
+```
+
+So `bluetooth.py` is used in two ways: `main.py` calls into it directly to do the one-time adapter/pairing setup (1), and `read.py` (3) — which calls `scan.py` (2) to find devices before its event loop starts — imports `bluetooth.py` as a library so each translated HID report can be pushed out via `bluetooth.send()` as events stream in.
+
+The device announces itself over Bluetooth as a composite HID keyboard+mouse using a hand-built SDP record (`sdp_record.xml`), and speaks raw L2CAP directly (bypassing BlueZ's built-in `input` plugin) so it has full control over pairing, report framing, and reconnection behavior.
+
+## Components
+
+| File | Responsibility |
+|---|---|
+| `main.py` | Orchestrates startup: configure adapter → bind L2CAP listeners → register HID profile & pairing agent → wait for connection → hand off to the input loop → clean up on exit. |
+| `bluetooth.py` | All BlueZ/D-Bus and raw Bluetooth socket work: adapter configuration, dual L2CAP listeners (control PSM `0x11` + interrupt PSM `0x13`), an auto-accepting pairing agent, HID profile registration, and `send()` for pushing HID reports out to the connected device. |
+| `sdp_record.xml` | The Bluetooth Service Discovery Protocol record advertised to connecting devices — declares this as a HID device and includes the raw HID report descriptor (report ID 1 = 8-byte keyboard report, report ID 2 = 4-byte mouse report). |
+| `scan.py` | Enumerates `/dev/input` devices via `evdev`, classifies each as keyboard and/or mouse, and (by default) filters to USB-connected hardware only. |
+| `translate.py` | Converts evdev keycodes/events into USB HID scancodes and packs them into HID report byte strings, tracking currently-held keys/modifiers/buttons for correct rollover behavior. |
+| `read.py` | Async event loop: opens each discovered input device, routes events to the right translator, and forwards the resulting HID reports to `bluetooth.send()` (or prints them locally when run standalone). |
+
+## Requirements
+
+- Linux host with a Bluetooth adapter and BlueZ installed and running (`bluetoothd`)
+- Root privileges (raw L2CAP sockets and BlueZ system D-Bus calls require it)
+- Python 3.8+
+- Python packages:
+  - `evdev`
+  - `dbus-next`
 
 ```bash
-sudo nano /etc/systemd/system/bluetooth.service.d/override.conf
+sudo apt install bluez python3-dev
+python3 -m venv venv
+./venv/bin/pip install evdev dbus-next
 ```
 
-Create that file with:
+> `evdev` reads directly from `/dev/input/event*`, so the user running the script (root, via `sudo`) needs access to those device nodes — this is normally already true when running with `sudo`.
 
-```ini
-[Service]
-ExecStart=
-ExecStart=/usr/lib/bluetooth/bluetoothd --noplugin=input
-```
+## Usage
 
-Then restart:
+### Full run (Bluetooth relay)
 
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl restart bluetooth
+sudo ./venv/bin/python main.py
 ```
 
-Verify it took effect:
+This will:
+1. Power on and make the local Bluetooth adapter discoverable/pairable.
+2. Bind the control (PSM `0x11`) and interrupt (PSM `0x13`) L2CAP listeners.
+3. Register the HID SDP profile and an auto-accepting pairing agent.
+4. Print a prompt and wait for a phone/tablet to discover, pair, and connect.
+5. Once both L2CAP channels are connected, start reading from all detected USB keyboard/mouse devices and relaying their input as HID reports.
+6. On `Ctrl+C`, clean up sockets, unregister the BlueZ profile/agent, and turn off discoverability.
+
+On the connecting device: open Bluetooth settings, find this machine in the device list, and pair. Pairing requests are auto-accepted by the built-in agent.
+
+### Standalone test mode (no Bluetooth)
+
+To verify device detection and HID report translation without needing a Bluetooth connection:
 
 ```bash
-sudo systemctl status bluetooth
+sudo ./venv/bin/python read.py
 ```
 
-You should see `--noplugin=input` in the active command line.
+This scans for input devices and prints each translated HID report to the terminal instead of sending it anywhere.
 
-That's the only system config needed. Once that's done we can write `bluetooth.py` and go straight to testing. Want to do that now?
-### 1. The Linux input subsystem
+You can also inspect device discovery on its own:
 
-Every input device on Linux is exposed as a character device file under
-`/dev/input/eventX`. The kernel writes raw `input_event` structs into these
-files whenever something happens:
-
-```c
-struct input_event {
-    struct timeval time;  // timestamp
-    __u16 type;           // EV_KEY, EV_REL, EV_ABS...
-    __u16 code;           // which key or axis
-    __s32 value;          // 1 press, 0 release, 2 repeat / delta for motion
-};
+```bash
+sudo ./venv/bin/python scan.py
 ```
 
-By default multiple programs can read the same event file simultaneously —
-the kernel fans events out to all readers. This means your compositor and
-this daemon both see every event at the same time.
+## Configuration notes
 
-Later, `.grab()` will be used to lock a device exclusively to this daemon,
-preventing the local system from processing those inputs at all.
+- **USB-only filter**: `scan.py` sets `EXTERNAL_ONLY = True`, so only devices whose `phys` starts with `usb-` are exposed. Set this to `False` to also include built-in/internal keyboards and trackpads.
+- **Bluetooth adapter**: `bluetooth.py` hardcodes `/org/bluez/hci0` as the adapter to configure. If your host has multiple adapters, edit this path.
+- **Device class**: the adapter is set to Bluetooth class `5, 192` (Peripheral: keyboard/pointing combo) via `btmgmt`.
+- **Key mapping**: `translate.py`'s `KEY_MAP` / `MODIFIER_MAP` cover the common alphanumeric keys, function keys, arrows, and standard modifiers. Extend these tables if you need additional keys (numpad, media keys, international layouts, etc.).
 
-### 2. Device scanning (`scan.py`)
+## Design decisions
 
-Scans all `/dev/input/` paths and classifies each interface by its
-**capabilities** (what event types it can produce) rather than by name:
+**Why read raw USB input devices via `evdev` instead of hooking X11/Wayland?**
+The whole point of this project is to avoid higher-level input management entirely. X11/Wayland sit on top of the kernel's input layer and add their own event routing, compositor/session dependencies, and abstraction — none of which this project needs or wants. Reading directly from `/dev/input` via `evdev` means InputOBT works the same regardless of display server, desktop environment, or even whether a GUI session is running at all, and it gets the input events in their most raw, direct form.
 
-- **keyboard** — has `EV_KEY` and `KEY_A` in its keymap
-- **mouse** — has `EV_REL` and `REL_X` in its capabilities
+**Why raw L2CAP sockets instead of BlueZ's built-in HID `input` plugin?**
+Same philosophy, applied to the Bluetooth side. Going through BlueZ's own HID profile handling would mean routing through another layer of abstraction and losing direct control over report framing and timing. Since USB HID reports are already the exact byte format Bluetooth HID expects, `bluetooth.py` talks directly to the two L2CAP PSMs (control `0x11`, interrupt `0x13`) so `translate.py`'s output maps as cleanly and directly as possible onto the wire — USB HID in, Bluetooth HID out, no translation layer in between beyond what's strictly necessary.
 
-Physical devices (like a gaming mouse) expose multiple interfaces to the
-kernel. These are grouped by their `phys` path (which encodes the physical
-USB port location) and then split back into individual interfaces so the
-reader knows exactly what each file produces.
+**Why filter to USB-only devices by default?**
+`EXTERNAL_ONLY = True` in `scan.py` reflects how the project is currently used — a physical USB keyboard/mouse plugged into the host, not the host's own built-in input. This is a personal-use default, not a hard architectural constraint. A runtime toggle (rather than a hardcoded flag) to include internal devices is planned — see Up Next below.
 
-By default only external USB devices are included (`EXTERNAL_ONLY = True`).
+## Disclaimer
 
-Returns a flat list of interfaces:
+This is a hobby project, built for personal use and experimentation. It has not been security-reviewed or hardened, does raw Bluetooth/D-Bus/socket handling with root privileges, and auto-accepts incoming pairing requests (see the security note below). Expect bugs, rough edges, and behavior that hasn't been tested against every device/OS combination. Use at your own risk, and don't run it on a machine or network where that risk is unacceptable.
 
-```python
-[
-    {
-        "name":        "Razer Razer DeathAdder Essential",
-        "phys":        "usb-0000:00:14.0-5",
-        "is_keyboard": False,
-        "is_mouse":    True,
-        "path":        "/dev/input/event6"
-    },
-    ...
-]
-```
+## UP NEXT
 
-### 3. Translation (`translate.py`)
+Things known to be missing or incomplete, planned for later:
 
-Pure functions — no I/O, no device handles. Takes raw evdev integers,
-returns HID-spec bytes.
+- **Reconnect handling**: if the paired device disconnects mid-session, the interrupt socket is dropped but nothing re-arms the accept loop to listen for a new incoming connection — currently requires restarting `main.py` to pair again.
+- **Toggle for internal/external device filtering**: `EXTERNAL_ONLY` in `scan.py` is a hardcoded flag; plan to expose this as a runtime option instead.
+- **Multi-adapter / multi-peer support**: the code currently assumes one Bluetooth adapter (`hci0`) and one connected device at a time.
+- **Persistent bonding config**: pairing trust is currently granted per-session via `bluetoothctl trust`, with no explicit bonding/key storage management beyond what BlueZ handles itself.
+- **systemd service / installer**: currently runs as a foreground script under `sudo`; no packaging or service unit yet.
 
-#### Why translation is needed
+## Security note
 
-Linux evdev codes and Bluetooth HID scancodes are completely different
-numbering systems. For example:
-
-| Key   | evdev code | HID scancode |
-|-------|------------|--------------|
-| A     | 30         | 0x04         |
-| ESC   | 1          | 0x29         |
-| Space | 57         | 0x2C         |
-
-#### Keyboard report (8 bytes, sent on every key state change)
-
-```
-[modifier] [0x00] [key1] [key2] [key3] [key4] [key5] [key6]
-```
-
-- **byte 0** — modifier bitmask (each bit = one modifier key)
-- **byte 1** — reserved, always 0x00
-- **bytes 2-7** — up to 6 simultaneously held keys (6-key rollover), zero padded
-
-Modifiers use bitwise OR to combine — Left Ctrl (0x01) + Left Shift (0x02)
-= 0x03. Released with AND NOT.
-
-#### Mouse report (4 bytes, sent on every mouse state change)
-
-```
-[buttons] [x] [y] [scroll]
-```
-
-- **byte 0** — button bitmask (left=0x01, right=0x02, middle=0x04)
-- **byte 1** — X delta, signed 8-bit (-127 to 127)
-- **byte 2** — Y delta, signed 8-bit (-127 to 127)
-- **byte 3** — scroll delta, signed 8-bit (-127 to 127)
-
-#### The snapshot model
-
-The target device does not receive "key down" or "key up" commands. It
-receives a **full snapshot** of everything currently held on every event.
-It diffs consecutive snapshots itself to determine what changed.
-
-This means we must track state:
-
-```python
-keyboard_state = {
-    "modifiers":   0x00,  # bitmask of currently held modifiers
-    "active_keys": set()  # HID scancodes of currently held keys
-}
-
-mouse_state = {
-    "buttons": 0x00  # bitmask of currently held mouse buttons
-}
-```
-
-#### Event routing
-
-Mouse buttons arrive as `EV_KEY` events on the mouse's keyboard interface.
-Routing is based on `iface["is_mouse"]`, not `event.type`:
-
-```
-EV_KEY  on keyboard interface  →  translate_key()   →  8-byte keyboard report
-EV_KEY  on mouse interface     →  translate_mouse()  →  4-byte mouse report
-EV_REL  (always mouse)         →  translate_mouse()  →  4-byte mouse report
-```
-
-### 4. Reading (`read.py`)
-
-Opens all interfaces returned by the scanner, owns the state dicts, runs
-a `select()` loop reading events from all file descriptors simultaneously,
-routes each event to the correct translator, and logs both the raw event
-and the resulting bytes.
-
-Currently logs output to stdout. The Bluetooth layer will replace this
-with actual socket sends.
-
----
-
-## File structure
-
-```
-scan.py       — device discovery and classification
-translate.py  — pure evdev → HID byte translation
-read.py       — event loop, state management, routing
-test.py       — translator unit tests
-```
-
----
-
-## What's next
-
-- Bluetooth HID profile registration via BlueZ D-Bus
-- L2CAP socket setup (PSM 17 control, PSM 19 interrupt)
-- SDP descriptor for keyboard + mouse composite device
-- `.grab()` to lock devices exclusively to this daemon
-- `.grab()` to lock devices exclusively to this daemon# Inputobt
+The pairing agent (`HIDAgent`) auto-accepts all pairing confirmations and only authorizes the HID service UUID (rejecting everything else). This is convenient for personal use but means **any nearby device can pair with the host without a manual confirmation step**. Don't run this on a host you wouldn't want strangers pairing with over Bluetooth.
