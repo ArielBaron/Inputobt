@@ -101,39 +101,39 @@
         <text value="BLUEmouse" />
     </attribute>
 
-    <!-- 0x0200: HID Parser Version
-         0x0111 = HID spec version 1.11 -->
+    <!-- 0x0200: HID Device Release Number
+         0x0100 = version 1.0 of this device implementation. -->
     <attribute id="0x0200">
         <uint16 value="0x0100" />
     </attribute>
 
-    <!-- 0x0201: HID Device Subclass
-         0xC0 = keyboard (0x40) + pointing device (0x80) combined.
-         This tells the connecting device we are a composite keyboard+mouse. -->
+    <!-- 0x0201: HID Parser Version
+         0x0111 = HID spec version 1.11. -->
     <attribute id="0x0201">
         <uint16 value="0x0111" />
     </attribute>
 
-    <!-- 0x0202: HID Country Code
-         0x00 = not localized. We handle layout at the application level. -->
+    <!-- 0x0202: HID Device Subclass
+         0xC0 = keyboard (0x40) + pointing device (0x80) combined.
+         This tells the connecting device we are a composite keyboard+mouse. -->
     <attribute id="0x0202">
         <uint8 value="0xC0" />
     </attribute>
 
-    <!-- 0x0203: HID Virtual Cable
-         false = we are not a virtual cable device. -->
+    <!-- 0x0203: HID Country Code
+         0x00 = not localized. We handle layout at the application level. -->
     <attribute id="0x0203">
         <uint8 value="0x00" />
     </attribute>
 
-    <!-- 0x0204: HID Reconnect Initiate
-         false = the host initiates reconnection, not us. -->
+    <!-- 0x0204: HID Virtual Cable
+         false = we are not a virtual cable device. -->
     <attribute id="0x0204">
         <boolean value="false" />
     </attribute>
 
-    <!-- 0x0205: HID SDP Disable
-         false = keep SDP active while connected. -->
+    <!-- 0x0205: HID Reconnect Initiate
+         false = the host initiates reconnection, not us. -->
     <attribute id="0x0205">
         <boolean value="false" />
     </attribute>

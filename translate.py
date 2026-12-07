@@ -95,6 +95,16 @@ BUTTON_MAP = {
     274: 0x04,  # BTN_MIDDLE
 }
 
+# absolute-pointer (touchpad / touchscreen) axis codes
+ABS_X              = 0x00
+ABS_Y              = 0x01
+ABS_MT_POSITION_X  = 0x35
+ABS_MT_POSITION_Y  = 0x36
+ABS_MT_TRACKING_ID = 0x39
+
+# fallback scaling: raw touchpad units per HID mouse count
+ABS_DIVISOR = 8
+
 def make_keyboard_state():
     return {
         "modifiers":   0x00,  # bitmask of currently held modifiers
@@ -105,6 +115,77 @@ def make_mouse_state():
     return {
         "buttons": 0x00  # bitmask of currently held mouse buttons
     }
+
+def make_abs_state(divisor_x=ABS_DIVISOR, divisor_y=ABS_DIVISOR):
+    return {
+        "x": None,          # last absolute X coordinate
+        "y": None,          # last absolute Y coordinate
+        "acc_x": 0,         # sub-count remainder for X
+        "acc_y": 0,         # sub-count remainder for Y
+        "divisor_x": divisor_x,
+        "divisor_y": divisor_y,
+        "use_mt": False,    # prefer ABS_MT_POSITION_* when the device has them
+        "tracking_id": None,
+    }
+
+def reset_abs(state):
+    """Forget the last position so the next touch starts without a jump."""
+    state["x"] = None
+    state["y"] = None
+    state["acc_x"] = 0
+    state["acc_y"] = 0
+
+def translate_abs(mouse_state, abs_state, code, value):
+    """
+    Convert an absolute touchpad/touchscreen event into a relative HID mouse
+    report. Tracks the previous position per axis and accumulates raw units
+    until they form whole HID counts. Returns a 4-byte mouse report, or None
+    when nothing moved.
+    """
+    # New or lifted finger: reset so we don't emit a giant jump.
+    if code == ABS_MT_TRACKING_ID:
+        if value == -1:
+            reset_abs(abs_state)
+            abs_state["tracking_id"] = None
+        elif abs_state["tracking_id"] != value:
+            reset_abs(abs_state)
+            abs_state["tracking_id"] = value
+        return None
+
+    if code in (ABS_X, ABS_MT_POSITION_X):
+        if abs_state["use_mt"] and code == ABS_X:
+            return None
+        axis = "x"
+    elif code in (ABS_Y, ABS_MT_POSITION_Y):
+        if abs_state["use_mt"] and code == ABS_Y:
+            return None
+        axis = "y"
+    else:
+        return None
+
+    previous = abs_state[axis]
+    if previous is None:
+        abs_state[axis] = value
+        return None
+
+    delta = value - previous
+    abs_state[axis] = value
+    if delta == 0:
+        return None
+
+    acc_key = "acc_" + axis
+    abs_state[acc_key] += delta
+    divisor = abs_state["divisor_" + axis]
+    move = int(abs_state[acc_key] / divisor)
+    abs_state[acc_key] -= move * divisor
+    if move == 0:
+        return None
+
+    move = max(-127, min(127, move))
+    x = move if axis == "x" else 0
+    y = move if axis == "y" else 0
+
+    return struct.pack("Bbbb", mouse_state["buttons"], x, y, 0)
 
 def translate_key(state, code, value):
     """
